@@ -1,0 +1,94 @@
+schema_version: 2
+runtime: live
+id: release-window
+chip: release-window
+title: "Release Window"
+icon: AlarmClock
+description: "Compare Node.js support windows, plan a migration and check a target against the release schedule."
+placeholder_examples: ["Enter to compare Node.js lines"]
+emits: Generic
+live:
+  transport: http
+  endpoint: "https://endoflife.date/api/v1/products/nodejs/"
+  allowed_hosts: ["endoflife.date"]
+  surface: dashboard
+  method: GET
+  parse: json
+  rows_path: result.releases
+  timeout_seconds: 10
+  refresh_interval_secs: 3600
+presentation:
+  widget: list
+  title_field: label
+  subtitle_field: eolFrom
+  right_widget:
+    kind: tabs
+    mode: list_data
+    bind:
+      tabs:
+        - label: "Support"
+          widget:
+            kind: detail
+            mode: selected_row
+            bind:
+              title: "Node {{row.label}}"
+              subtitle: "endoflife.date  /  Missing dates need review"
+              fields:
+                - { label: "Security ends", value: "{{row.eolFrom}}", copy: true }
+                - { label: "Already EOL", value: "{{row.isEol}}" }
+                - { label: "Active ends", value: "{{row.eoasFrom}}" }
+                - { label: "Active ended", value: "{{row.isEoas}}" }
+                - { label: "If EOL", value: "Prioritize migration now, even on an LTS line." }
+                - { label: "If only active ended", value: "Plan cutover before security ends." }
+                - { label: "If still active", value: "Schedule a review before active support ends." }
+        - label: "Compare"
+          widget:
+            kind: stack
+            mode: list_data
+            bind:
+              children:
+                - kind: detail
+                  mode: selected_row
+                  bind:
+                    title: "Compare with Node {{row.name}}  /  {{row.eolFrom}}"
+                    subtitle: "Sort by security end. Check for LTS and EOL false."
+                    fields:
+                      - { label: "Target rule", value: "Require more support time than the source." }
+                - kind: table
+                  mode: list_data
+                  bind:
+                    columns:
+                      - { field: label, label: "Line" }
+                      - { field: isEol, label: "EOL?" }
+                      - { field: eoasFrom, label: "Active end" }
+                      - { field: eolFrom, label: "Security end" }
+        - label: "Verify"
+          widget:
+            kind: detail
+            mode: selected_row
+            bind:
+              title: "Check Node {{row.name}} against the official schedule"
+              subtitle: "Open Node schedule and match the major version."
+              fields:
+                - { label: "Feed active end", value: "{{row.eoasFrom}}" }
+                - { label: "Feed security end", value: "{{row.eolFrom}}" }
+                - { label: "Node 26 example", value: "On 2026-12-19 the feed said Oct 27, 2027. Node listed Oct 20." }
+                - { label: "If dates differ", value: "Hold cutover. Record official dates and resolve the difference." }
+                - { label: "Blank or null", value: "Unknown. Confirm the official phase. Node 27+ skips maintenance." }
+                - { label: "Before rollout", value: "Run CI on both lines. Keep a tested image for rollback." }
+actions:
+  - id: ticket
+    kind: composer
+    target: row
+    label: "Draft ticket"
+    insert: "Draft | Migrate Node {{row.name}} to LTS ___ | Owner ___ | endoflife.date estimates only | EOL {{row.isEol}} | security end [{{row.eolFrom}}] | active end [{{row.eoasFrom}}] | Blank or null means unknown. Do not approve cutover with unknown or conflicting dates. Verify https://github.com/nodejs/Release#release-schedule | Official active end ___ | Official security end ___ | Test engines and native modules in dual CI. Canary with rollback image ___ and trigger ___ | Reviewer ___ | Decision ___ | Cutover ___"
+  - id: target
+    kind: composer
+    target: row
+    label: "Check target"
+    insert: "Draft | Candidate Node {{row.label}} | endoflife.date estimates only | EOL {{row.isEol}} | security end [{{row.eolFrom}}] | active end [{{row.eoasFrom}}] | Blank or null means unknown. Do not approve cutover with unknown or conflicting dates. Verify https://github.com/nodejs/Release#release-schedule | Official active end ___ | Official security end ___ | Require LTS, EOL false and longer support. Link dual CI ___ and rollback test ___ | Reviewer ___ | Decision ___"
+  - id: schedule
+    kind: url
+    target: row
+    label: "Node schedule"
+    url_template: "https://github.com/nodejs/Release#release-schedule"

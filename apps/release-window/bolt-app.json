@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "release-window",
+  "title": "Release Window",
+  "role": "Node.js maintainers planning runtime upgrades across CI and production",
+  "saves": "Carry reported dates into a draft while keeping official dates and cutover approval separate.",
+  "summary": "Use =release-window to compare Node.js support windows and draft migration and target reviews.",
+  "min_bolt_version": "0.1.186",
+  "author": {
+    "name": "QZIRAN",
+    "link": "https://github.com/QZIRAN"
+  },
+  "tier": 3,
+  "permissions": ["network", "opens_links:github.com", "copies_to_clipboard"],
+  "tests": [
+    {
+      "kind": "transform",
+      "name": "declares the Release Window live dashboard target",
+      "target": "release-window",
+      "input": "",
+      "expect": ""
+    }
+  ]
+}
