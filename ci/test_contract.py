@@ -11,7 +11,7 @@ import unittest
 ci=Path(__file__).resolve().parent
 sys.path.insert(0,str(ci))
 sys.dont_write_bytecode=True
-from match import check_visible,near,row_point,validate_probe,pixel_format
+from match import check_visible,near,row_point,validate_probe,pixel_format,directory_controls
 from inspect_feed import inspect
 from folder import checked_folder
 from first_run import await_home, classify, sample, POINTS
@@ -149,6 +149,51 @@ class Contract(unittest.TestCase):
         self.assertNotRegex(build,r'--privileged|--network.host|/var/run/docker.sock|\bsudo\b|--cap-add|--device')
         self.assertEqual(build.count('--volume'),1)
         self.assertNotIn('peerstep',build.lower())
+
+    def test_folder_toolbar(self):
+        # Both layout offsets observed in isolated test windows.
+        for shift in (0,165):
+            heading=(195+shift,389)
+            tip=[('Click',560+shift,434),('Reload.',633+shift,434)]
+            buttons=[('Open',182+shift,621),('folder',221+shift,621),('Reload',299+shift,621)]
+            expected=((182+shift,621),(299+shift,621))
+            self.assertEqual(near(tip+buttons,['reload']),(633+shift,434))
+            self.assertEqual(directory_controls(tip+buttons,heading),expected)
+            self.assertEqual(directory_controls((tip+buttons)[::-1],heading),expected)
+            self.assertIsNone(directory_controls(tip+buttons,None))
+            for bad in (tip,tip+buttons[:2],buttons[1:],buttons+buttons,
+                        buttons+[(v,x,y+50) for v,x,y in buttons],
+                        buttons[:2]+[('Reload',299+shift,661)],
+                        buttons[:2]+[('Reload',525+shift,621)],
+                        buttons+[('Reload',303+shift,620)],
+                        [('Open',182+shift,621),('file',221+shift,621),buttons[2]]):
+                self.assertIsNone(directory_controls(bad,heading))
+
+    def test_offline_appimage_extraction(self):
+        body=(ci/'desktop.sh').read_text()
+        gui=(ci/'gui.py').read_text()
+        asset='e651bd9d70360d01adb5d4b8ad713fa5d003279236f12e82f894297ce7e0c6cf'
+        def safe(s):
+            checkpoint=['minisign -Vm','sha256sum -c chosen.sha',asset,'cp "$file" extract/Boltex.AppImage',
+                        'step=extract','/input.AppImage --appimage-extract','ADD --chown=1000:1000 app-root.tar /opt/boltex/','step=integration']
+            if not all(c in s for c in checkpoint):
+                return False
+            loc=[s.index(c) for c in checkpoint]
+            extract=s.split('step=extract',1)[1].split('step=build',1)[0]
+            return (loc==sorted(loc) and all(v in extract for v in
+                    ('--network none','--read-only','--user 1000:1000','--cap-drop ALL',
+                     '--security-opt=no-new-privileges','noexec','tar -C squashfs-root'))
+                    and not any(v in extract for v in ('--privileged','--device','--volume','--mount','/dev/fuse')))
+        self.assertTrue(safe(body))
+        for before,after in [('minisign -Vm','missing'),(asset,'bad'),
+                             ('--network none','--network host'),('--read-only','--privileged'),
+                             ('--cap-drop ALL','--cap-add SYS_ADMIN'),('noexec','exec'),
+                             ('--user 1000:1000','--user 0:0'),('--pids-limit','--volume /x:/x --pids-limit')]:
+            self.assertFalse(safe(body.replace(before,after)))
+        self.assertIn(asset,gui)
+        self.assertIn('entry.resolve(strict=True).is_relative_to(appdir)',gui)
+        self.assertIn('APPDIR=str(appdir),APPIMAGE=str(appfile)',gui)
+        self.assertIn('current=directory_controls(fresh[1],device_header(fresh[1]))',gui)
 
 
 class FirstRun(unittest.TestCase):

@@ -82,7 +82,7 @@ fi
 mkdir -p deps/etc/ssl/certs
 cat deps/usr/share/ca-certificates/mozilla/*.crt > deps/etc/ssl/certs/ca-certificates.crt
 base=https://github.com/SparcleHQ/sparcle.app/releases/download/v1.0.5
-file=Bolt-Enterprise-1.0.5-x86_64-unknown-linux-gnu.deb
+file=Bolt-Enterprise-1.0.5-x86_64-unknown-linux-gnu.AppImage
 for f in SHA256SUMS SHA256SUMS.minisig; do fetch "$base/$f" "$f"; done
 # Current manifest key from https://sparcle.app/trust/verify-download/
 LD_LIBRARY_PATH="$lib" minisign -Vm SHA256SUMS -P 'RWQBt+ogkSEKs9EHr6yPmogrPedM92bneMQlz4SZS2bpSfzhABNpJ7vk'
@@ -90,19 +90,13 @@ awk -v f="$file" '$2==f || $2=="*"f {print $1 "  " f}' SHA256SUMS > chosen.sha
 [[ $(wc -l < chosen.sha) == 1 ]]
 fetch "$base/$file" "$file"
 sha256sum -c chosen.sha
-echo "7f4f9ae0a34fa4b8a52872906e67c48c014c2e1bf50a56381352ef737bbd188c  $file" | sha256sum -c -
-# Extract the signed payload without invoking maintainer scripts or installing.
-dpkg-deb -x "$file" desktop
-launch=$(awk -F= '/^Exec=/{print $2; exit}' desktop/usr/share/applications/*.desktop)
-binary=$(basename "${launch%% *}" | tr -d '"')
-if ! [[ $binary =~ ^[a-zA-Z0-9._-]+$ && -x desktop/usr/bin/$binary ]]; then
-  echo "Desktop launcher not found in the signed package"
-  find desktop/usr/bin -maxdepth 1 -type f -printf '%f\n'
-  exit 1
-fi
+echo "e651bd9d70360d01adb5d4b8ad713fa5d003279236f12e82f894297ce7e0c6cf  $file" | sha256sum -c -
+# Do not execute the verified file on the host. Only the disposable
+# offline extraction container receives it, with no host bind mount.
+mkdir extract
+cp "$file" extract/Boltex.AppImage
 )
 test -x deps/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/WebKitNetworkProcess
-test -x desktop/usr/bin/bolt
 # Some Ubuntu archives still have top-level lib/ or bin/ entries.
 # Preserve the base image's usr-merge symlinks and overlay only real paths.
 for sub in lib lib64 bin sbin; do
@@ -116,14 +110,35 @@ test -x deps/usr/bin/python3 || test -L deps/usr/bin/python3
 test -s deps/etc/ssl/certs/ca-certificates.crt
 step=build
 mkdir build
-mv deps desktop build/
+mv deps build/
+cat > extract/Dockerfile <<DOCKER
+FROM $image
+COPY --chown=1000:1000 --chmod=0555 Boltex.AppImage /input.AppImage
+USER 1000
+DOCKER
+docker build --network=none --tag release-window-extract:local extract
+step=extract
+docker run --rm --network none --read-only --cap-drop ALL --security-opt=no-new-privileges \
+  --user 1000:1000 --pids-limit 128 --tmpfs /stage:rw,nosuid,nodev,noexec,size=2g,mode=1777 \
+  release-window-extract:local bash -euc '
+    cd /stage
+    test "$(id -u)" = 1000
+    test ! -w /input.AppImage
+    /input.AppImage --appimage-extract > /dev/null
+    test -f squashfs-root/AppRun
+    tar -C squashfs-root -cf - .
+  ' > build/app-root.tar
+test -s build/app-root.tar
+cp extract/Boltex.AppImage build/
+step=build
 cp "$root"/ci/{session.sh,folder.py,gui.py,inspect_feed.py,match.py,first_run.py} build/
 cp "$root/apps/release-window/utilities/release-window.yaml" build/
 cat > build/Dockerfile <<DOCKER
 FROM $image
 COPY deps/usr/ /usr/
 COPY deps/etc/ /etc/
-COPY desktop/usr/ /usr/
+ADD --chown=1000:1000 app-root.tar /opt/boltex/
+COPY --chown=1000:1000 --chmod=0555 Boltex.AppImage /test/
 COPY *.py session.sh release-window.yaml /test/
 USER 1000
 DOCKER

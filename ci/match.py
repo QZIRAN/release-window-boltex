@@ -22,6 +22,24 @@ def near(words, tokens, gap=120):
     return None
 
 
+def directory_controls(words,header):
+    # The instructions above the toolbar also contain the word Reload.
+    # Require a unique pair of adjacent controls below Apps on this device.
+    if not header:
+        return None
+    hx,hy=header
+    candidates=[]
+    for name,x,y in words:
+        if norm(name)!='open' or not (hy+100<y<hy+350 and abs(hx-x)<100):
+            continue
+        same=[(norm(v),px,py) for v,px,py in words if abs(py-y)<=9]
+        second=[px for v,px,_ in same if v=='folder' and 10<px-x<72]
+        reloads=[(px,py) for v,px,py in same if v=='reload' and 78<px-x<158]
+        if len(second)==1 and len(reloads)==1:
+            candidates.append(((x,y),reloads[0]))
+    return candidates[0] if len(candidates)==1 else None
+
+
 def row_point(words, width, major, end):
     items=[(v,x,y) for v,x,y in words if x<width*0.40]
     dates=[(x,y) for v,x,y in items if norm(v)==norm(end)]

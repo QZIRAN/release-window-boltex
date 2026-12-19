@@ -10,7 +10,7 @@ import urllib.request
 from inspect_feed import inspect
 from folder import checked_folder
 from first_run import sample, probe, await_home
-from match import near, norm, row_point, check_visible, pixel_format, validate_probe
+from match import directory_controls, near, norm, row_point, check_visible, pixel_format, validate_probe
 import secrets
 import subprocess as sp
 from time import monotonic, sleep
@@ -404,10 +404,10 @@ def enter_text(state, value):
 def load_yaml(state):
     wid,words = state
     result["stage"]="open-folder"
-    location=near(words,["open","folder"])
-    reload_at=near(words,["reload"])
-    if not location or not reload_at or abs(location[1]-reload_at[1])>12 or not device_header(words):
-        raise RuntimeError("Missing app directory controls")
+    controls=directory_controls(words,device_header(words))
+    if not controls:
+        raise RuntimeError("Missing or ambiguous app directory controls")
+    location,reload_at=controls
     guard=ROOT/"await-folder"
     guard.touch(exist_ok=False)
     try:
@@ -430,7 +430,12 @@ def load_yaml(state):
     if target.read_bytes()!=body:
         raise RuntimeError("Copy mismatch")
     result["stage"]="reload"
-    press(state,reload_at,1.7)
+    fresh=observe("personal-apps",wid)
+    current=directory_controls(fresh[1],device_header(fresh[1]))
+    if not current:
+        raise RuntimeError("Could not confirm the same directory toolbar")
+    reload_at=current[1]
+    press(fresh,reload_at,1.7)
     state=observe("reloaded",wid)
     # Keep the filter local to Apps on this device.
     field=next(((px,py) for v,px,py in state[1] if norm(v)=="filter" and
@@ -563,7 +568,21 @@ if __name__=="__main__":
         sleep(1)
         result["stage"]="startup-settings"
         started=monotonic()
-        app=sp.Popen(["/usr/bin/bolt"],stdout=sp.DEVNULL,stderr=sp.DEVNULL,start_new_session=True)
+        appdir=Path("/opt/boltex")
+        appfile=Path("/test/Boltex.AppImage")
+        entry=appdir/"AppRun"
+        if (os.getuid()!=1000 or not entry.resolve(strict=True).is_relative_to(appdir)
+                or not entry.is_file() or entry.stat().st_uid!=1000 or not os.access(entry,os.X_OK)
+                or os.access(entry,os.W_OK) or os.access(appfile,os.W_OK)):
+            raise RuntimeError("AppImage entry not verified")
+        with appfile.open("rb") as f:
+            check=sha256()
+            for block in iter(lambda:f.read(1048576),b""):
+                check.update(block)
+        if check.hexdigest()!="e651bd9d70360d01adb5d4b8ad713fa5d003279236f12e82f894297ce7e0c6cf":
+            raise RuntimeError("AppImage bytes changed")
+        env=dict(os.environ,APPDIR=str(appdir),APPIMAGE=str(appfile))
+        app=sp.Popen([str(entry)],env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL,start_new_session=True)
         state=load_yaml(install())
         demonstrate(state,rows,started)
         result["passed"]=True
