@@ -117,7 +117,7 @@ test -s deps/etc/ssl/certs/ca-certificates.crt
 step=build
 mkdir build
 mv deps desktop build/
-cp "$root"/ci/{session.sh,folder.py,gui.py,inspect_feed.py,match.py} build/
+cp "$root"/ci/{session.sh,folder.py,gui.py,inspect_feed.py,match.py,first_run.py} build/
 cp "$root/apps/release-window/utilities/release-window.yaml" build/
 cat > build/Dockerfile <<DOCKER
 FROM $image

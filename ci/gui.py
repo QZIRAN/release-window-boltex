@@ -9,6 +9,7 @@ import shutil
 import urllib.request
 from inspect_feed import inspect
 from folder import checked_folder
+from first_run import sample, probe, await_home
 from match import near, norm, row_point, check_visible, pixel_format, validate_probe
 import secrets
 import subprocess as sp
@@ -73,18 +74,6 @@ def window():
     return active if any(wid == active for _, wid, _, _ in found) else max(found)[1]
 
 
-def focus_existing_launcher(current, windows):
-    # An already visible first-run launcher can be behind the welcome
-    # carousel. Never dismiss the latter or send input to login controls.
-    candidates = [wid for _, wid, w, h in windows
-                  if wid != current and (w, h) == (892, 720)]
-    if len(candidates) != 1:
-        return False
-    x("windowactivate", candidates[0])
-    sleep(0.7)
-    return window() == candidates[0]
-
-
 def wait_window(seconds):
     limit = monotonic() + seconds
     while monotonic() < limit:
@@ -127,6 +116,9 @@ def observe(label, wid=None):
     # Open a fresh capture for this XID. A cached GTK foreign surface
     # can keep the old bounds (892 x 720) after expanding the settings.
     width, height = visible_size(wid, still=True)
+    if (width,height)==(1440,816):
+        raise RuntimeError("Unexpected first-run surface")
+    active(wid)
     image = ROOT / "frame.png"
     sp.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "x11grab", "-framerate", "10",
             "-window_id", wid, "-video_size", f"{width}x{height}", "-i", os.environ["DISPLAY"],
@@ -181,12 +173,6 @@ def key(*keys):
     x("key", "--clearmodifiers", *keys)
 
 
-def content_ready(words):
-    # A visible GTK menu does not imply the launcher web view has painted.
-    menu = {"boltex", "bolt", "edit", "view", "file", "help", "window"}
-    return any(len(word) >= 3 and word not in menu for word, _, _ in words)
-
-
 def launcher_ready(words, width):
     # The large welcome carousel can appear transiently before the
     # local desktop is ready. It has no launcher controls.
@@ -194,78 +180,6 @@ def launcher_ready(words, width):
     if width > 1080 or "sign in" in label or "keychain" in label:
         return False
     return bool(re.search("search|reaching|ctrl alt|anywhere|customize|quick note|page capture", label))
-
-
-def startup():
-    sleep(8)
-    restored = False
-    summoned = False
-    reloaded = False
-    for attempt in range(10):
-        sleep(3)
-        if not window():
-            # A global toggle can hide the splash instead of opening the launcher.
-            # Never send the shortcut again while a visible window is transitioning.
-            if restored:
-                wait_window(6)
-            else:
-                restored = True
-                x("key", "ctrl+alt+space")
-                sleep(1.5)
-                wait_window(8)
-        state = observe("startup-" + str(attempt))
-        geometry = x("getwindowgeometry", "--shell", state[0])
-        width = int(re.search(r"WIDTH=(\d+)", geometry).group(1))
-        if content_ready(state[1]) and launcher_ready(state[1], width):
-            return state
-        # Reload only on the explicit first-run recovery screen, at most once.
-        if width == 1440 and "HEIGHT=816" in geometry.splitlines():
-            words = text(state[1])
-            if "trouble starting" in words and "cache" in words and "reload" in words:
-                if reloaded:
-                    raise RuntimeError("Startup recovery failed after a single Reload Boltex")
-                button = [(v, a, b) for v, a, b in state[1]
-                          if 645 < a < 790 and 450 < b < 497]
-                if not click((state[0], button), ["reload", "boltex"]):
-                    raise RuntimeError("No identifiable application recovery button")
-                reloaded = True
-                sleep(3)
-                continue
-        # OCR can split or omit the sign-in button. Use only the observed
-        # welcome geometry for this check, independent of button text.
-        if width == 1440 and "HEIGHT=816" in geometry.splitlines() and attempt >= 1:
-            windows = visible_windows()
-            print("Visible application sizes", [(w, h) for _, _, w, h in windows])
-            if focus_existing_launcher(state[0], windows):
-                foreground = observe("foreground-launcher")
-                if launcher_ready(foreground[1], 892):
-                    return foreground
-            if (not summoned and len(windows) == 1 and not restored
-                    and windows[0][1] == state[0] and attempt == 1):
-                # Official local shortcut shown by the first-run tour.
-                # Individual use is account-free. Never use a login button.
-                summoned = True
-                print("Requesting the local launcher with the tour shortcut")
-                x("key", "ctrl+alt+space")
-                sleep(1)
-                continue
-            if attempt >= 3:
-                break
-        print("Waiting for the local launcher, no account controls used")
-    raise RuntimeError("Local launcher unavailable. No sign-in or import attempted.")
-
-
-def tour_controls(words, width, height):
-    # Bounds observed in the 1.0.5 Linux first-run panel. Do not interact with
-    # account, capture or integration controls when layout or text is unknown.
-    if (width, height) != (892, 720):
-        return None
-    if ("reaching boltex" in words or "press ctrl alt space" in words
-            or ("customize" in words and "anywhere" in words)):
-        return 709, 170
-    if "page capture" in words and "settings" in words and "turn" in words:
-        return 853, 617
-    return None
 
 
 def pair_position(words, left, right):
@@ -425,36 +339,22 @@ def settings_import():
 
 
 def install():
-    state = startup()
-    for i in range(4):
-        words = text(state[1])
-        if "keychain access" in words or "sign in instead" in words:
-            raise RuntimeError("Startup blocked. No personal sign-in attempted.")
-        geom = dict(re.findall(r"(\w+)=(\d+)", x("getwindowgeometry", "--shell", state[0])))
-        target = tour_controls(words, int(geom["WIDTH"]), int(geom["HEIGHT"]))
-        if target and window() == state[0]:
-            x("mousemove", "--window", state[0], *target, "click", 1)
-            sleep(1.2)
-            if not window():
-                break
-            state = observe("dismiss-" + str(i))
-            continue
-        if not re.search("welcome|getting started|onboarding|quick tour|choose your", words):
-            break
-        if not click(state, ["skip", "later"]):
-            break
-        if not window():
-            break
-        state = observe("welcome-" + str(i))
-    if not window():
-        x("key", "ctrl+alt+space")
-        sleep(1)
-    wid = wait_window(5)
-    x("windowactivate", wid)
-    state = observe("launcher", wid)
-    words = text(state[1])
-    if "keychain" in words or "reaching boltex" in words or "sign in" in words:
-        raise RuntimeError("Startup panel still open")
+    result["stage"]="first-run"
+    trace=result["startup"]={}
+    def read_state():
+        if app.poll() is not None:
+            trace["last"]="process-exit"
+            raise RuntimeError("Application exited during startup")
+        windows=visible_windows()
+        focus=x("getactivewindow",optional=True)
+        return sample(windows,focus,probe)
+    def local_press(wid,point):
+        active(wid)
+        x("mousemove","--window",wid,*point,"click",1)
+        sleep(0.9)
+    wid=await_home(read_state,local_press,monotonic,sleep,trace)
+    active(wid)
+    result["stage"]="settings"
     return settings_import()
 
 

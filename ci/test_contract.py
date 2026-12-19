@@ -14,6 +14,7 @@ sys.dont_write_bytecode=True
 from match import check_visible,near,row_point,validate_probe,pixel_format
 from inspect_feed import inspect
 from folder import checked_folder
+from first_run import await_home, classify, sample, POINTS
 
 root=ci.parent
 app=root/'apps/release-window'
@@ -148,6 +149,80 @@ class Contract(unittest.TestCase):
         self.assertNotRegex(build,r'--privileged|--network.host|/var/run/docker.sock|\bsudo\b|--cap-add|--device')
         self.assertEqual(build.count('--volume'),1)
         self.assertNotIn('peerstep',build.lower())
+
+
+class FirstRun(unittest.TestCase):
+    def scenario(self, states, budget=6):
+        observations=iter(states)
+        time=[0.]
+        clicks=[]
+        trace={}
+        def read():
+            return next(observations,states[-1])
+        def wait(seconds):
+            time[0]+=seconds
+        try:
+            home=await_home(read,lambda wid,xy:clicks.append((wid,xy)),lambda:time[0],wait,trace,budget)
+        except RuntimeError:
+            home=None
+        return home,clicks,trace
+
+    def test_foreground_required(self):
+        app=(642240,'A',892,720)
+        deny=lambda *args:self.fail('unexpected pixel read')
+        self.assertEqual(sample([],None,deny)[1],'no-window')
+        self.assertEqual(sample([app,app],'A',deny)[1],'multiple-windows')
+        self.assertEqual(sample([app],'B',deny)[1],'not-focused')
+        self.assertEqual(sample([(1,'A',1500,900)],'A',deny)[1],'other-size')
+
+    def test_large_window_has_no_default_action(self):
+        seen=[]
+        def read(x,y,w,h):
+            seen.append((w,h))
+            return bytes((11,11,20))
+        self.assertEqual(classify((1440,816),read),'full-unknown')
+        self.assertEqual(seen,[(1,1)])
+        self.assertEqual(self.scenario([('A','full-unknown')])[:2],(None,[]))
+
+    def test_no_action_on_unrecognized_pixels(self):
+        for dims in ((1440,816),(892,720)):
+            label=classify(dims,lambda x,y,w,h:bytes((11,16,32))*w*h)
+            self.assertTrue(label.endswith('unknown'))
+            self.assertEqual(self.scenario([('A',label)])[:2],(None,[]))
+
+    def test_focus_changes_before_input(self):
+        for state in ('intro','recovery','hint','home'):
+            states=[('A',state)]*2+[(None,'not-focused')]
+            self.assertEqual(self.scenario(states)[:2],(None,[]))
+            self.assertEqual(self.scenario([('A',state),('B',state)]*30)[:2],(None,[]))
+
+    def test_recovery_once(self):
+        failure=self.scenario([('A','recovery')])
+        self.assertEqual(failure[:2],(None,[('A',POINTS['recovery'])]))
+        self.assertEqual(self.scenario([('A','recovery')]*3+[('B','home')])[:2],
+                         ('B',[('A',POINTS['recovery'])]))
+
+    def test_transition_order(self):
+        sequence=[('A','full-unknown')]*4+[('B','intro')]*3+[('B','hint')]*3+[('B','home')]
+        home,clicks,trace=self.scenario(sequence)
+        self.assertEqual(home,'B')
+        self.assertEqual(clicks,[('B',POINTS['intro']),('B',POINTS['hint'])])
+        self.assertLess(trace['seconds'],5)
+        self.assertLessEqual(len(trace['events']),18)
+
+    def test_late_transition_and_bounds(self):
+        sequence=[('A','full-unknown')]*77+[('B','home')]
+        home,clicks,trace=self.scenario(sequence,30)
+        self.assertEqual((home,clicks),('B',[]))
+        self.assertGreater(trace['seconds'],26)
+        self.assertEqual(self.scenario(sequence,12)[:2],(None,[]))
+
+    def test_no_capture_or_hotkey_in_startup(self):
+        gui=(ci/'gui.py').read_text()
+        bootstrap=gui.split('def install():',1)[1].split('class NoRedirect',1)[0]
+        for banned in ('ctrl+alt+space','observe(','windowactivate','continue','skip','Return'):
+            self.assertNotIn(banned,bootstrap)
+        self.assertIn('first_run.py',(ci/'desktop.sh').read_text())
 
 
 if __name__=='__main__':
